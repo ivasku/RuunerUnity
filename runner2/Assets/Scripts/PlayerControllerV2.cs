@@ -5,189 +5,261 @@ using UnityEngine.SceneManagement;
 
 public class PlayerControllerV2 : MonoBehaviour
 {
-    public float speed = 3.0f;
-    public float jumpSpeed = 3.0f;
+    [Header("Movement Settings")]
+    [SerializeField] private float speed = 3.0f;
+    [SerializeField] private float jumpForce = 5.0f; // Was 5 in your code, jumpSpeed var was unused
+    [SerializeField] private float laneWidth = 1.8f;
+    [SerializeField] private float groundCheckHeight = 0.6f;
 
+    [Header("Controls")]
     public KeyCode leftControll;
     public KeyCode rightControll;
     public KeyCode jumpControll;
 
+    [Header("Object References")]
     public GameObject CameraObject;
     public GameObject TargetObject;
+    public GameObject InvincibleParticles;
+    public GameObject PickUpParticles; // Prefab for pickup particles
 
+    [Header("PowerUp Settings")]
     public GameObject[] PowerUpPrefabs;
     public GameObject[] PowerUpPositions;
+    [SerializeField] private float powerUpSpawnInterval = 8.0f;
+    [SerializeField] private float powerUpDespawnTime = 5.0f;
+    [SerializeField] private float invincibleDuration = 5.0f;
+    [SerializeField] private float particleDespawnTime = 1.5f;
 
-    public GameObject InvincibleParticles;   
-    public GameObject PickUpParticles;
-
-    private GameObject otherGameObject;
+    // Private state
     private bool isDead;
-    private GameObject currentPowerUp;
-
     private bool invinciblePowerUp;
-   
-    // Use this for initialization
-    void Start()
-    {       
-        InvokeRepeating("spawnPowerUp", 8.0f, 8.0f);
+    private GameObject otherGameObject; // Current lane
+    
+    // Cached Components
+    private Rigidbody rb;
+    private ScoreController scoreController;
+    private CameraControllerRunner cameraController;
+
+    private void Awake()
+    {
+        // Cache components on Awake for performance
+        rb = GetComponent<Rigidbody>();
+        scoreController = GetComponent<ScoreController>();
+        
+        if (CameraObject != null)
+        {
+            cameraController = CameraObject.GetComponent<CameraControllerRunner>();
+        }
+        else
+        {
+            Debug.LogError("CameraObject is not assigned in the Inspector!");
+        }
     }
 
-    // Update is called once per frame
+    void Start()
+    {
+        // Use the serialized variable for the interval
+        InvokeRepeating("SpawnPowerUp", powerUpSpawnInterval, powerUpSpawnInterval);
+    }
+
     void Update()
     {
-        if (Time.time < CameraObject.GetComponent<CameraControllerRunner>().animDuration)
+        // Use the cached cameraController. Check for null in case it wasn't assigned.
+        if (cameraController != null && Time.time < cameraController.animDuration)
         {
-            // don`t move while the animation is running
-            return;
-        }
-        Move();
-    }
-
-#if UNITY_ANDROID && !UNITY_EDITOR
-    private void Move()
-    {
-         if (isDead || !otherGameObject)
-        {
+            // Don't move while the animation is running
             return;
         }
 
-        float step = speed * Time.deltaTime;
-        Vector3 ForwardTarget = new Vector3(otherGameObject.transform.position.x,
-            this.gameObject.transform.position.y, TargetObject.transform.position.z);
-
-        if ((Input.GetMouseButtonDown(0) && Input.mousePosition.x < Screen.width / 2) && (Input.GetMouseButtonDown(0) && Input.mousePosition.y < Screen.height / 2))
-        {
-            if (otherGameObject.tag.Equals("middleLane") || otherGameObject.tag.Equals("rightLane"))
-            {
-                 this.transform.position = new Vector3(this.transform.position.x - 1.8f,
-                     this.transform.position.y,
-                     this.transform.position.z);         
-            }
-        }
-
-        if ((Input.GetMouseButtonDown(0) && Input.mousePosition.x > Screen.width / 2) && (Input.GetMouseButtonDown(0) && Input.mousePosition.y < Screen.height / 2))
-        {
-            if (otherGameObject.tag.Equals("middleLane") || otherGameObject.tag.Equals("leftLane"))
-            {
-                this.transform.position = new Vector3(this.transform.position.x + 1.8f, this.transform.position.y,
-                     this.transform.position.z);
-            }
-        }
-               
-        //if grounded
-        if ((Input.GetMouseButtonDown(0) && Input.mousePosition.y > Screen.height / 2) && this.gameObject.transform.position.y < 0.6f)
-        {
-            this.gameObject.GetComponent<Rigidbody>().velocity = new Vector3(0,5,0);
-        }        
-
-        this.gameObject.transform.position = Vector3.MoveTowards(transform.position,
-            ForwardTarget, step);
+        // Handle input and movement
+        HandleMovement();
     }
-#endif
 
-#if UNITY_EDITOR || UNITY_STANDALONE_WIN
-    private void Move()
+    /// <summary>
+    /// Handles all player movement logic (lane switching, jumping, forward motion).
+    /// </summary>
+    private void HandleMovement()
     {
         if (isDead || !otherGameObject)
         {
             return;
         }
 
+        // --- Input Checks ---
+        // These helper functions contain the platform-specific logic
+        bool leftInput = GetLeftInput();
+        bool rightInput = GetRightInput();
+        bool jumpInput = GetJumpInput();
+
+        // --- Lane Switching ---
+        // Use 'else if' to prevent switching left and right in the same frame
+        if (leftInput)
+        {
+            if (otherGameObject.CompareTag("middleLane") || otherGameObject.CompareTag("rightLane"))
+            {
+                // Use laneWidth variable
+                this.transform.position = new Vector3(this.transform.position.x - laneWidth,
+                     this.transform.position.y,
+                     this.transform.position.z);
+            }
+        }
+        else if (rightInput)
+        {
+            if (otherGameObject.CompareTag("middleLane") || otherGameObject.CompareTag("leftLane"))
+            {
+                // Use laneWidth variable
+                this.transform.position = new Vector3(this.transform.position.x + laneWidth, this.transform.position.y,
+                     this.transform.position.z);
+            }
+        }
+
+        // --- Jumping ---
+        // Use IsGrounded() helper and cached Rigidbody 'rb'
+        if (jumpInput && IsGrounded())
+        {
+            // Use jumpForce variable
+            rb.velocity = new Vector3(0, jumpForce, 0);
+        }
+
+        // --- Forward Movement ---
         float step = speed * Time.deltaTime;
         Vector3 ForwardTarget = new Vector3(otherGameObject.transform.position.x,
             this.gameObject.transform.position.y, TargetObject.transform.position.z);
 
-        if (Input.GetKeyDown(leftControll) || (Input.GetMouseButtonDown(0) && Input.mousePosition.x < Screen.width / 2) && (Input.GetMouseButtonDown(0) && Input.mousePosition.y < Screen.height / 2))
-        {
-            if (otherGameObject.tag.Equals("middleLane") || otherGameObject.tag.Equals("rightLane"))
-            {
-                 this.transform.position = new Vector3(this.transform.position.x - 1.8f,
-                     this.transform.position.y,
-                     this.transform.position.z);         
-            }
-        }
-
-        if (Input.GetKeyDown(rightControll) || (Input.GetMouseButtonDown(0) && Input.mousePosition.x > Screen.width / 2) && (Input.GetMouseButtonDown(0) && Input.mousePosition.y < Screen.height / 2))
-        {
-            if (otherGameObject.tag.Equals("middleLane") || otherGameObject.tag.Equals("leftLane"))
-            {
-                this.transform.position = new Vector3(this.transform.position.x + 1.8f, this.transform.position.y,
-                     this.transform.position.z);
-            }
-        }
-               
-        //if grounded
-        if (Input.GetKeyDown(jumpControll) && this.gameObject.transform.position.y < 0.6f || (Input.GetMouseButtonDown(0) && Input.mousePosition.y > Screen.height / 2) && this.gameObject.transform.position.y < 0.6f)
-        {
-            this.gameObject.GetComponent<Rigidbody>().velocity = new Vector3(0,5,0);
-        }        
-
         this.gameObject.transform.position = Vector3.MoveTowards(transform.position,
             ForwardTarget, step);
     }
+
+    #region Input Helper Methods
+
+    /// <summary>
+    /// Checks if the player is on the ground based on Y position.
+    /// </summary>
+    private bool IsGrounded()
+    {
+        // Use groundCheckHeight variable
+        return this.gameObject.transform.position.y < groundCheckHeight;
+    }
+
+    /// <summary>
+    /// Returns true if the left input is triggered (keyboard or touch).
+    /// </summary>
+    private bool GetLeftInput()
+    {
+        // Fixed the original script's bug with redundant MouseButtonDown checks
+        bool touch = Input.GetMouseButtonDown(0) && Input.mousePosition.x < Screen.width / 2 && Input.mousePosition.y < Screen.height / 2;
+
+#if UNITY_EDITOR || UNITY_STANDALONE_WIN
+        return Input.GetKeyDown(leftControll) || touch;
+#elif UNITY_ANDROID && !UNITY_EDITOR
+        return touch;
+#else
+        return false;
 #endif
+    }
+
+    /// <summary>
+    /// Returns true if the right input is triggered (keyboard or touch).
+    /// </summary>
+    private bool GetRightInput()
+    {
+        bool touch = Input.GetMouseButtonDown(0) && Input.mousePosition.x > Screen.width / 2 && Input.mousePosition.y < Screen.height / 2;
+
+#if UNITY_EDITOR || UNITY_STANDALONE_WIN
+        return Input.GetKeyDown(rightControll) || touch;
+#elif UNITY_ANDROID && !UNITY_EDITOR
+        return touch;
+#else
+        return false;
+#endif
+    }
+
+    /// <summary>
+    /// Returns true if the jump input is triggered (keyboard or touch).
+    /// </summary>
+    private bool GetJumpInput()
+    {
+        bool touch = Input.GetMouseButtonDown(0) && Input.mousePosition.y > Screen.height / 2;
+
+#if UNITY_EDITOR || UNITY_STANDALONE_WIN
+        return Input.GetKeyDown(jumpControll) || touch;
+#elif UNITY_ANDROID && !UNITY_EDITOR
+        return touch;
+#else
+        return false;
+#endif
+    }
+
+    #endregion
 
     public void SetSpeed(float speedModifier)
     {
-        speed = speed + speedModifier;
+        speed += speedModifier;
     }
 
     private void OnTriggerEnter(Collider other)
-    {       
-        if (other.gameObject.tag.EndsWith("Lane"))
+    {
+        // Use CompareTag for better performance (avoids string allocation)
+        if (other.CompareTag("middleLane") || other.CompareTag("leftLane") || other.CompareTag("rightLane"))
         {
             otherGameObject = other.gameObject;
         }
 
-
-        if (other.gameObject.tag.Equals("invincible"))
+        if (other.CompareTag("invincible"))
         {
-            //you cannot die for 5 seconds , no need for object pooling, only 1 particle system
+            // You cannot die for 5 seconds, no need for object pooling, only 1 particle system
             GameObject particles = Instantiate(PickUpParticles, other.gameObject.transform.position,
-                other.gameObject.transform.rotation);// maybe spawn some particles when pickUp on player
-            other.gameObject.SetActive(false);            
-            InvincibleParticles.SetActive(true);
-            invinciblePowerUp = true;
-            Invoke("TurnOffInvincible", 5.0f);
-            Destroy(particles, 1.5f);
+                other.gameObject.transform.rotation);
+            other.gameObject.SetActive(false);
+
+            // Use StartCoroutine instead of Invoke
+            StartCoroutine(InvincibleCoroutine());
+            
+            Destroy(particles, particleDespawnTime); // Use variable
         }
 
-        //we spawn the particles here because we already have the reference 
-        if (other.gameObject.tag.Equals("double_points"))
+        if (other.CompareTag("double_points"))
         {
             GameObject particles = Instantiate(PickUpParticles, other.gameObject.transform.position,
-               other.gameObject.transform.rotation);            
-            Destroy(particles, 1.5f);
+               other.gameObject.transform.rotation);
+            Destroy(particles, particleDespawnTime); // Use variable
         }
 
-            if (other.gameObject.tag.Equals("obstacle"))
+        if (other.CompareTag("obstacle"))
         {
             if (!invinciblePowerUp)
             {
                 isDead = true;
-                this.gameObject.GetComponent<ScoreController>().Dead();
+                scoreController.Dead(); // Use cached component
             }
         }
 
-        // always die when you fall
-        if (other.gameObject.tag.Equals("obstacle_hole"))
-        {           
+        if (other.CompareTag("obstacle_hole"))
+        {
             isDead = true;
-            this.gameObject.GetComponent<ScoreController>().Dead();            
+            scoreController.Dead(); // Use cached component
         }
-
     }
 
-    private void TurnOffInvincible()
+    /// <summary>
+    /// Coroutine to handle the invincible power-up duration.
+    /// This is cleaner than Invoke and stops automatically if the object is destroyed.
+    /// </summary>
+    private IEnumerator InvincibleCoroutine()
     {
+        invinciblePowerUp = true;
+        InvincibleParticles.SetActive(true);
+
+        yield return new WaitForSeconds(invincibleDuration); // Use variable
+
         InvincibleParticles.SetActive(false);
         invinciblePowerUp = false;
     }
-
+    
+    // The old TurnOffInvincible() method is no longer needed.
 
     private void spawnPowerUp()
-    {        
+    {
         int RandomPowerUpPrefab = Random.Range(0, PowerUpPrefabs.Length);
         int RandomPosition = Random.Range(0, PowerUpPositions.Length);
 
@@ -195,7 +267,6 @@ public class PlayerControllerV2 : MonoBehaviour
                 PowerUpPositions[RandomPosition].transform.position,
                 Quaternion.identity);
 
-        Destroy(currentPowerUp, 5.0f);
+        Destroy(currentPowerUp, powerUpDespawnTime); // Use variable
     }
-       
 }
